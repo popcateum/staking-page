@@ -1,0 +1,43 @@
+{
+  "name": "popcateum-deposit-page",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 127.0.0.1",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "contracts:build": "node scripts/compile-contract.mjs",
+    "config": "node scripts/configure.mjs",
+    "format": "prettier --write src tests scripts *.ts *.json index.html README.md",
+    "format:check": "prettier --check src tests scripts *.ts *.json index.html README.md",
+    "contracts:check": "node scripts/compile-contract.mjs --check"
+  },
+  "dependencies": {
+    "@noble/curves": "2.4.0",
+    "@noble/hashes": "2.4.0",
+    "ethers": "6.17.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.0",
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "6.3.0",
+    "prettier": "3.9.10",
+    "solc": "0.8.19",
+    "typescript": "7.0.2",
+    "vite": "8.3.7",
+    "vitest": "5.1.0"
+  },
+  "overrides": {
+    "tmp": "0.2.7"
+  }
+}

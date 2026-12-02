@@ -1,0 +1,15 @@
+{
+  "chainId": 1213,
+  "chainName": "Popcateum local Merge test",
+  "beaconApiUrl": "/beacon-api",
+  "beaconGenesisValidatorsRoot": "0x63419e45716702c86313fd0f2f39d386ca115dd28737937bac16903f41ffa423",
+  "rpcUrl": "http://192.168.0.81:9506",
+  "explorerUrl": "",
+  "depositAddress": "0x40ba097e9311a2981b1e54122d690b7c03727071",
+  "depositDeploymentBlock": 8905767,
+  "depositDeploymentBlockHash": "0x20487ad5d85f464b2740b92f2382e7fc383a3a92b9b37c25e475aedafa7551ac",
+  "depositDeploymentTxHash": "0x8b1463060e1c10d75cf528666dc32de490f805a413fa223ae11230447b7dbebd",
+  "batchAddress": "0xb52187d08dad1466fd15143f2ad8de764a5c472e",
+  "genesisForkVersion": "0x100004bd",
+  "confirmations": 3
+}

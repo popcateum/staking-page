@@ -1,0 +1,13 @@
+[
+  {
+    "pubkey": "ae18264c59078b23833d42fa1bcb24bcc96aee8665ef0a46e997f483789eb84161b3bbfda77ce86a41a0f05749ed76b4",
+    "withdrawal_credentials": "0082c77ae7722363975cfdc6b5da01a2c1100f8435b8e31ae5a0e7d91ff524f8",
+    "amount": 32000000000,
+    "signature": "977a00b4996e686b182ce2aa607d6408880c9b8b3229071dd5de2c647a38a73638fb5c1c43da2caab12519ae1fa72b33056b4bca4cc0a3b536ccf4b63a6f0febb23f74a7b399f83260de3218dd78d4e45684a7cdcbcd719d46201d240aeb054f",
+    "deposit_message_root": "12c632d731502169a461df705319cd4581df639a23ab8288d55339315146e62f",
+    "deposit_data_root": "fa892a721f8e558c9f0bbc0cdbb8ee9b68051d391e47fac2071bfbf74abed9e8",
+    "fork_version": "00000000",
+    "network_name": "mainnet",
+    "deposit_cli_version": "2.5.0"
+  }
+]

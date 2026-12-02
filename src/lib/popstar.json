@@ -1,0 +1,7 @@
+{
+  "depositAddress": "0x909ca70000000000000000000000000000000001",
+  "batchAddress": "0x909ca70000000000000000000000000000000002",
+  "depositDeploymentBlock": 8905000,
+  "depositDeploymentBlockHash": "0x6daf425e50f48a5baafa733fea0742784f58e8147d72668eed8331f38e66863e",
+  "genesisForkVersion": "0x909ca700"
+}
