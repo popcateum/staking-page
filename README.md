@@ -34,7 +34,7 @@
 
 ### 비콘 API 연결
 
-메인넷의 `beaconApiUrl`은 `https://dataseed.popcateum.org/beacon-api`다. GitHub Pages의 `https://popcateum.github.io` 출처에서 검증자 관리 화면이 이 주소를 직접 조회한다. localhost에서 실행한 Vite 개발·프리뷰 서버는 같은 공개 API로 조회를 중계한다. 리허설에서 `/beacon-api`를 사용하면 기본 대상은 `http://127.0.0.1:33500`이며, 서버 실행 시 `BEACON_REST_URL`로 바꿀 수 있다. `beaconGenesisValidatorsRoot`는 `GET /eth/v1/beacon/genesis`의 `data.genesis_validators_root`를 사용한다. 설정 생성 명령에서 `--beacon-api`, `--beacon-genesis-root`를 지정할 수 있다.
+메인넷의 `beaconApiUrl`은 `https://dataseed.popcateum.org/beacon-api`다. GitHub Pages에 배포한 `https://staking.popcateum.org` 출처에서 검증자 관리 화면이 이 주소를 직접 조회하므로 비콘 API의 CORS 설정에서 해당 출처를 허용해야 한다. localhost에서 실행한 Vite 개발·프리뷰 서버는 같은 공개 API로 조회를 중계한다. 리허설에서 `/beacon-api`를 사용하면 기본 대상은 `http://127.0.0.1:33500`이며, 서버 실행 시 `BEACON_REST_URL`로 바꿀 수 있다. `beaconGenesisValidatorsRoot`는 `GET /eth/v1/beacon/genesis`의 `data.genesis_validators_root`를 사용한다. 설정 생성 명령에서 `--beacon-api`, `--beacon-genesis-root`를 지정할 수 있다.
 
 ## 로컬 실행
 
@@ -97,6 +97,29 @@ npm run preview -- --port 4173
 배포 산출물은 `dist/` 전체다. Web Locks는 HTTPS 또는 localhost에서 사용한다. 새 지갑에 네트워크 추가를 제안하려면 사용자가 접근할 수 있는 HTTPS 실행 RPC를 설정한다.
 
 배포 후 설정만 바꿀 경우 `dist/network.json`을 바꾸거나 `public/network.json` 수정 후 다시 빌드한다. `network.json`은 오래 캐시하지 않도록 제공한다. 라이브러리는 로컬 번들에 포함되며 외부 CDN 스크립트·폰트를 사용하지 않는다.
+
+### GitHub Pages 배포
+
+배포 주소는 **https://staking.popcateum.org**다. Node.js 22.12 이상과 Git이 필요하며, `origin` 저장소(`https://github.com/popcateum/staking-page.git`)에 push할 수 있도록 Git 인증이 설정되어 있어야 한다.
+
+```bash
+npm ci
+npm run deploy
+```
+
+`predeploy`가 타입 검사와 프로덕션 빌드를 실행한 뒤, `gh-pages`가 `dist/` 전체를 `origin`의 `gh-pages` 브랜치에 커밋하고 push한다. 빌드가 실패하면 배포하지 않는다. 현재 소스 브랜치는 전환하거나 커밋하지 않는다. `public/CNAME`은 빌드에 복사되어 매 배포마다 도메인이 유지되며, `--nojekyll`은 배포 브랜치에 `.nojekyll`을 생성한다. 설정을 바꿀 때는 `public/network.json`을 수정한 뒤 다시 `npm run deploy`한다.
+
+최초 배포 시 GitHub와 DNS에 다음 설정을 한 번 적용한다.
+
+1. 첫 `npm run deploy`로 원격 `gh-pages` 브랜치를 생성한다.
+2. 저장소 **Settings → Pages → Build and deployment**에서 **Deploy from a branch**, **gh-pages**, **/ (root)**를 선택하고 저장한다.
+3. 같은 화면의 **Custom domain**에 `staking.popcateum.org`를 입력하고 저장한다.
+4. `popcateum.org` DNS에 **CNAME** 레코드 `staking` → `popcateum.github.io`를 추가한다. 값에 `https://`나 저장소 경로를 넣지 않는다.
+5. DNS 확인과 인증서 발급이 끝나면 Pages의 **Enforce HTTPS**를 활성화한다.
+
+이후에는 `npm run deploy`만 실행하면 된다. GitHub의 Pages 배포 작업이 완료된 후 사이트에 반영된다. GitHub Pages에서는 Vite 프록시가 실행되지 않으므로 공개 비콘 API의 HTTPS 주소와 CORS 설정을 유지한다.
+
+설정 참고: [GitHub Pages 게시 브랜치](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site), [커스텀 도메인](https://docs.github.com/en/pages/configuring-a-custom-domain-for-your-github-pages-site/managing-a-custom-domain-for-your-github-pages-site).
 
 ## 검증 / 개발
 

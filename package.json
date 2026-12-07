@@ -9,6 +9,8 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && vite build",
+    "predeploy": "npm run build",
+    "deploy": "gh-pages -d dist -b gh-pages --nojekyll",
     "preview": "vite preview --host 127.0.0.1",
     "test": "vitest run",
     "test:e2e": "playwright test",
@@ -31,6 +33,7 @@
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "6.3.0",
+    "gh-pages": "6.3.0",
     "prettier": "3.9.10",
     "solc": "0.8.19",
     "typescript": "7.0.2",
