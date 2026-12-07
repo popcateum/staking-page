@@ -3,7 +3,7 @@ import { changeBrowserLanguages } from "./languages";
 import { readFileSync } from "node:fs";
 import mainnet from "../../public/network.json" with { type: "json" };
 import { fixture } from "../fixture";
-import { GENESIS } from "../../src/lib/config";
+import { GENESIS, PRAGUE_BLOCK } from "../../src/lib/config";
 import { batchRuntime, depositABI, calldata } from "../../src/lib/network";
 import { validateDeposit } from "../../src/lib/deposits";
 import { toQuantity } from "ethers";
@@ -15,8 +15,6 @@ const {
   depositDeploymentBlockHash: anchor,
 } = mainnet;
 const account = "0x3333333333333333333333333333333333333333";
-const included = activation + 1;
-const head = included + 2;
 const hash = "0x" + "aa".repeat(32),
   txhash = "0x" + "bb".repeat(32),
   zero = "0x" + "00".repeat(32);
@@ -25,7 +23,7 @@ const code =
   readFileSync("../go-popcateum/contracts/deposit/runtime.hex", "utf8")
     .trim()
     .replace(/^0x/, "");
-const rows = [fixture(1, fork), fixture(2, fork)],
+const rows = [fixture(1, fork), fixture(2, fork, 2)],
   valid = rows.map((r) => validateDeposit(r, fork, "fixture"));
 const config = {
   ...mainnet,
@@ -53,14 +51,21 @@ const block = (n: number) => ({
   uncles: [],
   baseFeePerGas: "0x3b9aca00",
 });
-function receipt() {
-  const logs = valid.map((d, index) => {
+function receipt(
+  included: number,
+  entries = valid,
+  to = batch,
+  wrongAmount = false,
+) {
+  const logs = entries.map((d, index) => {
+    const amount = Buffer.alloc(8);
+    amount.writeBigUInt64LE(BigInt(wrongAmount ? 32_000_000_000 : d.amount));
     const event = depositABI.encodeEventLog(
       depositABI.getEvent("DepositEvent")!,
       [
         d.pubkey,
         d.withdrawal_credentials,
-        "0x0040597307000000",
+        amount,
         d.signature,
         index ? "0x0100000000000000" : "0x0000000000000000",
       ],
@@ -82,7 +87,7 @@ function receipt() {
     blockHash: hash,
     blockNumber: toQuantity(included),
     from: account,
-    to: batch,
+    to,
     cumulativeGasUsed: "0x10000",
     gasUsed: "0x10000",
     contractAddress: null,
@@ -93,23 +98,49 @@ function receipt() {
     type: "0x0",
   };
 }
-async function setup(page: Page, mode = "success") {
+async function setup(page: Page, mode = "success", fileRows = rows) {
+  const fileDeposits = fileRows.map((r) => validateDeposit(r, fork, "test"));
+  const included = mode === "historical" ? activation + 1 : PRAGUE_BLOCK + 1;
+  const head = mode === "old-head" ? activation + 3 : PRAGUE_BLOCK + 3;
   await page.route("**/network.json", (route) =>
     route.fulfill({ json: config }),
   );
-  let sent = false;
+  let sent = mode === "historical";
   const requests: any[] = [];
   await page.exposeFunction("mockSend", (params: any) => {
     requests.push(params);
     sent = true;
   });
   await page.addInitScript(
-    ({ account, txhash, mode }) => {
+    ({ account, txhash, mode, addr }) => {
+      let rpcUnavailable = mode === "rpc-unavailable";
       (window as any).ethereum = {
         request: async ({ method, params }: any) => {
-          if (method === "eth_accounts" || method === "eth_requestAccounts")
+          if (method === "eth_requestAccounts") {
+            sessionStorage.setItem("mockWalletApproved", "yes");
             return [account];
+          }
+          if (method === "eth_accounts")
+            return sessionStorage.getItem("mockWalletApproved")
+              ? [account]
+              : [];
           if (method === "eth_chainId") return "0x4bd";
+          if (
+            rpcUnavailable &&
+            method === "eth_getCode" &&
+            params[0] === addr
+          ) {
+            rpcUnavailable = false;
+            throw Object.assign(new Error("Failed to fetch"), {
+              code: -32603,
+              data: {
+                cause: {
+                  message: "Failed to fetch",
+                  stack: "chrome-extension://test/service-worker.js",
+                },
+              },
+            });
+          }
           if (method === "eth_sendTransaction") {
             await (window as any).mockSend(params);
             if (mode === "unknown") throw new Error("connection lost");
@@ -123,7 +154,7 @@ async function setup(page: Page, mode = "success") {
         removeListener: () => {},
       };
     },
-    { account, txhash, mode },
+    { account, txhash, mode, addr },
   );
   let connected = false;
   await page.exposeFunction("mockWalletRead", ({ method, params }: any) => {
@@ -140,6 +171,12 @@ async function setup(page: Page, mode = "success") {
           params[0] === "latest" ? head : Number(BigInt(params[0])),
         );
         if (
+          mode !== "no-requests" &&
+          (Number(result.number) >= PRAGUE_BLOCK ||
+            (mode === "old-head" && params[0] === "latest"))
+        )
+          result.requestsHash = hash;
+        if (
           (mode === "wrong-wallet" || (mode === "wrong-anchor" && connected)) &&
           Number(params[0]) === activation
         )
@@ -150,7 +187,7 @@ async function setup(page: Page, mode = "success") {
         if (mode === "badcode") result = "0x00";
         break;
       case "eth_getBalance":
-        result = toQuantity(1000n * 10n ** 18n);
+        result = toQuantity((mode === "poor" ? 1000n : 10000n) * 10n ** 18n);
         break;
       case "eth_gasPrice":
         result = "0x77359400";
@@ -164,11 +201,29 @@ async function setup(page: Page, mode = "success") {
         ]);
         break;
       case "eth_getLogs":
-        result = mode === "duplicate" ? [receipt().logs[0]] : [];
+        result =
+          mode === "duplicate" &&
+          Number(params[0].fromBlock) <= activation + 1 &&
+          Number(params[0].toBlock) >= activation + 1
+            ? [receipt(activation + 1).logs[0]]
+            : [];
         break;
       case "eth_getTransactionReceipt":
         expect(params[0]).toBe(txhash);
-        result = sent ? receipt() : null;
+        if (sent) {
+          const submitted = requests.at(-1)?.[0];
+          const keys = submitted
+            ? fileDeposits.filter((d) =>
+                submitted.data.includes(d.pubkey.slice(2)),
+              )
+            : valid;
+          result = receipt(
+            included,
+            keys,
+            submitted?.to ?? batch,
+            mode === "wrong-amount",
+          );
+        } else result = null;
         break;
       case "eth_getTransactionByHash":
         result = sent
@@ -179,11 +234,11 @@ async function setup(page: Page, mode = "success") {
               blockNumber: toQuantity(included),
               transactionIndex: "0x0",
               from: account,
-              to: batch,
-              value: toQuantity(64n * 10n ** 18n),
+              to: requests.at(-1)?.[0].to ?? batch,
+              value: requests.at(-1)?.[0].value ?? toQuantity(64n * 10n ** 18n),
               gasPrice: "0x77359400",
               gas: "0x133334",
-              input: calldata(valid),
+              input: requests.at(-1)?.[0].data ?? calldata(valid),
               chainId: "0x4bd",
               v: "0x99d",
               r: zero,
@@ -205,13 +260,32 @@ async function setup(page: Page, mode = "success") {
   await page.getByLabel("공개 예치 데이터 파일").setInputFiles({
     name: "deposit_data-test-only.json",
     mimeType: "application/json",
-    buffer: Buffer.from(JSON.stringify(rows)),
+    buffer: Buffer.from(JSON.stringify(fileRows)),
   });
   await expect(
-    page.getByText("검증자 2개의 SSZ 루트와 BLS 서명을 확인했습니다."),
+    page.getByText(
+      `검증자 ${fileRows.length}개의 SSZ 루트와 BLS 서명을 확인했습니다.`,
+    ),
   ).toBeVisible();
   return requests;
 }
+test("shows a wallet RPC connection error on a failed contract read and allows checking again", async ({
+  page,
+}) => {
+  const sent = await setup(page, "rpc-unavailable");
+  const check = page.getByRole("button", { name: "예치 내용 확인" });
+  await check.click();
+  const alert = page.getByRole("alert");
+  await expect(alert).toContainText(
+    "지갑에서 Popcateum RPC에 연결할 수 없습니다",
+  );
+  await expect(alert).not.toContainText(/could not coalesce|chrome-extension/);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await check.click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  expect(sent).toHaveLength(0);
+});
+
 test("unconfigured mainnet blocks deposits and renders mobile", async ({
   page,
 }) => {
@@ -274,7 +348,14 @@ test("wallet menu disconnects without losing pending transaction recovery", asyn
   await page.getByRole("checkbox", { name: /모든 출금 대상/ }).check();
   await page.getByRole("button", { name: "지갑에서 한 번에 예치" }).click();
   await expect(page.getByText(txhash, { exact: true })).toBeVisible();
-  const stored = await page.evaluate(() => JSON.stringify(localStorage));
+  const journalKey = ["pop-deposit-v1", GENESIS, addr, batch, account].join(
+    ":",
+  );
+  const stored = await page.evaluate(
+    (key) => localStorage.getItem(key),
+    journalKey,
+  );
+  expect(stored).toBeTruthy();
   await page.setViewportSize({ width: 320, height: 740 });
   await walletButton.click();
   await expect(disconnectButton).toBeInViewport();
@@ -294,7 +375,9 @@ test("wallet menu disconnects without losing pending transaction recovery", asyn
   await expect(
     page.getByRole("button", { name: "예치 내용 확인" }),
   ).toBeDisabled();
-  expect(await page.evaluate(() => JSON.stringify(localStorage))).toBe(stored);
+  expect(
+    await page.evaluate((key) => localStorage.getItem(key), journalKey),
+  ).toBe(stored);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
     320,
   );
@@ -323,18 +406,123 @@ test("two validators, one transaction, confirmation and reload recovery", async 
   expect(requests[0][0].value).toBe(toQuantity(64n * 10n ** 18n));
   expect(requests[0][0].to.toLowerCase()).toBe(batch);
   await page.reload();
-  await page.getByRole("button", { name: "Connect wallet" }).click();
+  await expect(page.getByTitle(account, { exact: true })).toBeVisible();
   await expect(
     page.getByRole("heading", { name: "거래 확인 및 복구" }),
   ).toBeVisible();
   await page.getByRole("button", { name: "거래 결과 확인" }).click();
   await expect(
-    page.getByRole("heading", { name: "예치 완료", exact: true }),
+    page.getByRole("heading", { name: "예치 거래 확인", exact: true }),
   ).toBeVisible();
+  await expect(page.getByText(/등록과 활성화 상태는 비콘 체인/)).toBeVisible();
   await page.screenshot({
     path: "test-results/confirmed-desktop.png",
     fullPage: true,
   });
+});
+test("resumes mixed deposits and sends the signed amount and signature to the standard contract", async ({
+  page,
+}) => {
+  const amount = 2_047_000_000_001;
+  const variable = fixture(3, fork, 2, amount);
+  const mixed = [variable, ...rows];
+  const requests = await setup(page, "success", mixed);
+  await expect(page.locator(".summary .total")).toContainText(
+    "2,111.000000001",
+  );
+  await page.getByRole("button", { name: "예치 내용 확인" }).click();
+  let dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("64 POP");
+  await expect(dialog).toContainText("남은 1건");
+  await dialog.getByRole("checkbox").check();
+  await dialog.getByRole("button", { name: "지갑에서 한 번에 예치" }).click();
+  await expect(page.getByText(txhash, { exact: true })).toBeVisible();
+  expect(requests[0][0].to.toLowerCase()).toBe(batch);
+  expect(requests[0][0].value).toBe(toQuantity(64n * 10n ** 18n));
+  await page.reload();
+  await expect(page.getByTitle(account, { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "거래 결과 확인" }).click();
+  await expect(
+    page.getByRole("heading", { name: "예치 거래 확인" }),
+  ).toBeVisible();
+  await page.getByLabel("공개 예치 데이터 파일").setInputFiles({
+    name: "mixed.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(mixed)),
+  });
+  await expect(page.locator("tbody input:checked")).toHaveCount(1);
+  await page.getByRole("button", { name: "예치 내용 확인" }).click();
+  dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("2,047.000000001 POP");
+  await expect(dialog).toContainText(addr);
+  await dialog.getByRole("checkbox").check();
+  await dialog.getByRole("button", { name: "지갑에서 예치 확인" }).click();
+  await expect(page.getByText(txhash, { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "거래 확인 및 복구" }),
+  ).toBeVisible();
+  expect(requests).toHaveLength(2);
+  const tx = requests[1][0];
+  expect(tx.to.toLowerCase()).toBe(addr);
+  expect(tx.value).toBe(toQuantity(BigInt(amount) * 1_000_000_000n));
+  expect(Array.from(depositABI.decodeFunctionData("deposit", tx.data))).toEqual(
+    [
+      variable.pubkey,
+      variable.withdrawal_credentials,
+      variable.signature,
+      variable.deposit_data_root,
+    ].map((x) => "0x" + x),
+  );
+  await page.reload();
+  await expect(page.getByTitle(account, { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "거래 결과 확인" }).click();
+  await expect(
+    page.getByRole("heading", { name: "예치 거래 확인" }),
+  ).toBeVisible();
+  await expect(page.locator(".history")).toContainText("2,047.000000001 POP");
+});
+test("checks the full selected principal before a variable deposit", async ({
+  page,
+}) => {
+  const requests = await setup(page, "poor", [
+    fixture(1, fork, 2, 2_048_000_000_000),
+  ]);
+  await page.getByRole("button", { name: "예치 내용 확인" }).click();
+  await expect(page.getByRole("alert")).toContainText("잔액이 부족");
+  expect(requests).toHaveLength(0);
+});
+test("blocks a signed first deposit one gwei below 32 POP before review", async ({
+  page,
+}) => {
+  const requests = await setup(page);
+  await page.getByLabel("공개 예치 데이터 파일").setInputFiles({
+    name: "deposit_data.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(
+      JSON.stringify([rows[0], fixture(3, fork, 2, 31_999_999_999)]),
+    ),
+  });
+  await expect(page.getByRole("alert")).toContainText("0x02는 32~2,048 POP");
+  await expect(
+    page.getByRole("button", { name: "예치 내용 확인" }),
+  ).toBeDisabled();
+  expect(requests).toHaveLength(0);
+});
+test("rejects a mismatched receipt amount for a variable deposit", async ({
+  page,
+}) => {
+  await setup(page, "wrong-amount", [fixture(1, fork, 2, 32_000_000_001)]);
+  await page.getByRole("button", { name: "예치 내용 확인" }).click();
+  await expect(page.getByRole("dialog")).toContainText("32.000000001 POP");
+  await page.getByRole("dialog").getByRole("checkbox").check();
+  await page.getByRole("button", { name: "지갑에서 예치 확인" }).click();
+  await page.getByRole("button", { name: "거래 결과 확인" }).click();
+  await expect(page.getByRole("alert")).toContainText(
+    "예치 이벤트 내용이 일치하지 않습니다",
+  );
+  await expect(
+    page.getByRole("button", { name: "예치 내용 확인" }),
+  ).toBeDisabled();
 });
 for (const mode of ["duplicate", "badcode", "wrong-anchor"])
   test(`blocks ${mode} before signing`, async ({ page }) => {
@@ -349,6 +537,39 @@ for (const mode of ["duplicate", "badcode", "wrong-anchor"])
     );
     expect(requests).toHaveLength(0);
   });
+for (const mode of ["old-head", "no-requests"])
+  test(`blocks a wallet without mainnet deposit requests (${mode})`, async ({
+    page,
+  }) => {
+    const requests = await setup(page, mode);
+    await page.getByRole("button", { name: "예치 내용 확인" }).click();
+    await expect(page.getByRole("alert")).toContainText("Prague");
+    expect(requests).toHaveLength(0);
+  });
+test("rechecks a legacy receipt without claiming beacon credit", async ({
+  page,
+}) => {
+  const requests = await setup(page, "historical");
+  const key = `pop-deposit-v1:${GENESIS}:${addr}:${batch}:${account}`;
+  await page.evaluate(
+    ({ key, record }) => localStorage.setItem(key, JSON.stringify(record)),
+    {
+      key,
+      record: {
+        account,
+        rows: valid,
+        hash: txhash,
+        state: "confirmed",
+        created: new Date().toISOString(),
+      },
+    },
+  );
+  await page.reload();
+  await expect(page.getByTitle(account, { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "거래 결과 확인" }).click();
+  await expect(page.getByText(/Electra 이전에 처리된 거래/)).toBeVisible();
+  expect(requests).toHaveLength(0);
+});
 test("unknown broadcast locks retry and recovers by hash", async ({ page }) => {
   const requests = await setup(page, "unknown");
   await page.getByRole("button", { name: "예치 내용 확인" }).click();
@@ -360,7 +581,7 @@ test("unknown broadcast locks retry and recovers by hash", async ({ page }) => {
   await page.getByLabel("복구할 거래 해시").fill(txhash);
   await page.getByRole("button", { name: "거래 결과 확인" }).click();
   await expect(
-    page.getByRole("heading", { name: "예치 완료", exact: true }),
+    page.getByRole("heading", { name: "예치 거래 확인", exact: true }),
   ).toBeVisible();
   expect(requests).toHaveLength(1);
 });
@@ -393,7 +614,6 @@ test("corrupt stored request blocks connection without crashing", async ({
     ["pop-deposit-v1", GENESIS, addr, batch, account].join(":"),
   );
   await page.reload();
-  await page.getByRole("button", { name: "Connect wallet" }).click();
   await expect(page.getByRole("alert")).toContainText(
     "저장된 거래 기록을 읽을 수 없습니다",
   );
@@ -409,15 +629,31 @@ test("rejects a wallet on the rehearsal branch with the same chain ID", async ({
   await expect(page.getByRole("alert")).toContainText("운영 Popstar 블록");
   expect(requests).toHaveLength(0);
 });
-test("mainnet deposits are available before beacon genesis, while validator actions wait", async ({
+test("mainnet opens validator actions with the shipped configuration", async ({
   page,
 }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Validator Actions" }).click();
+  await expect(page).toHaveURL(/#validator-actions$/);
+  await expect(
+    page.getByRole("button", { name: "추가 예치", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole("status")).toHaveText(
+    "출금 지갑을 연결하고 비콘 상태를 조회하세요.",
+  );
+});
+test("new deposit files can be loaded without a configured beacon root or API", async ({
+  page,
+}) => {
+  await page.route("**/network.json", (route) =>
+    route.fulfill({ json: { ...mainnet, beaconGenesisValidatorsRoot: "" } }),
+  );
   const beaconReads: string[] = [];
   page.on("request", (r) => {
     if (r.url().includes("/beacon-api")) beaconReads.push(r.url());
   });
   await page.goto("/#validator-actions");
-  await expect(page.getByRole("status")).toContainText("Electra");
+  await expect(page.getByRole("status")).toContainText("제네시스 검증자 루트");
   await page.getByRole("button", { name: "New Deposit" }).click();
   await expect(page.getByLabel("공개 예치 데이터 파일")).toBeEnabled();
   expect(beaconReads).toEqual([]);

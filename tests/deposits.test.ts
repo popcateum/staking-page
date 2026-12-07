@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { bytesToHex } from "@noble/hashes/utils.js";
+import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
 import {
   depositRoots,
   validateFiles,
@@ -32,6 +32,14 @@ describe("public deposit verification", () => {
       /포크 버전/,
     );
   });
+  it("verifies a signed compounding deposit and extracts the execution address", () => {
+    const d = validateDeposit(fixture(1, fork, 2), fork, "file");
+    expect(d.withdrawal_credentials).toMatch(/^0x02/);
+    expect(d.withdrawalAddress).toBe("0x" + "0".repeat(39) + "1");
+    expect(() => validateDeposit(fixture(1, fork, 3), fork, "file")).toThrow(
+      /출금 자격/,
+    );
+  });
   it("rejects invalid BLS even with internally consistent SSZ roots", () => {
     const f = fixture(),
       other = fixture(2);
@@ -45,6 +53,52 @@ describe("public deposit verification", () => {
       ).dataRoot,
     );
     expect(() => validateDeposit(f, fork, "file")).toThrow(/BLS/);
+  });
+  it("validates the signed gwei amount for compounding keys", () => {
+    for (const amount of [32_000_000_000, 64_000_000_001, 2_048_000_000_000]) {
+      const f = fixture(1, fork, 2, amount);
+      expect(
+        validateDeposit({ ...f, amount: String(amount) }, fork, "file").amount,
+      ).toBe(amount);
+      expect(() =>
+        validateDeposit({ ...f, amount: 32_000_000_001 }, fork, "file"),
+      ).toThrow(/SSZ/);
+    }
+    const f = fixture(1, fork, 2);
+    const alteredAmount = 64_000_000_000;
+    const altered = depositRoots(
+      hexToBytes(f.pubkey),
+      hexToBytes(f.withdrawal_credentials),
+      hexToBytes(f.signature),
+      BigInt(alteredAmount),
+    );
+    expect(() =>
+      validateDeposit(
+        {
+          ...f,
+          amount: alteredAmount,
+          deposit_data_root: bytesToHex(altered.dataRoot),
+          deposit_message_root: bytesToHex(altered.messageRoot),
+        },
+        fork,
+        "file",
+      ),
+    ).toThrow(/BLS/);
+    for (const amount of [
+      0,
+      999_999_999,
+      1_000_000_000,
+      31_999_999_999,
+      2_048_000_000_001,
+      "0x773594000",
+      "32000000000.5",
+      null,
+      true,
+    ]) {
+      expect(() => validateDeposit({ ...f, amount }, fork, "file")).toThrow(
+        /gwei/,
+      );
+    }
   });
   it("rejects duplicates, wrong amounts, roots, credentials and secret files", () => {
     const f = fixture();

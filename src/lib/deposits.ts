@@ -6,6 +6,7 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, hexToBytes, concatBytes } from "@noble/hashes/utils.js";
 import { getAddress } from "ethers";
 import { MAX_BATCH } from "./config";
+import { validDepositAmount } from "./depositAmounts";
 export const ETHEREUM_BLS_DST = "BLS_SIG_BLS12381G2_XMD:SHA-256_SSWU_RO_POP_";
 export interface Deposit {
   pubkey: string;
@@ -74,11 +75,6 @@ export function validateDeposit(
       "This file contains private key material. Select only a public deposit_data.json file.",
       "개인키 파일을 사용할 수 없습니다. 공개 deposit_data.json만 선택하세요.",
     );
-  if (row.amount !== 32_000_000_000 && row.amount !== "32000000000")
-    throw new LocalizedError(
-      "Each validator deposit must be exactly 32 POP.",
-      "각 검증자의 예치량은 정확히 32 POP이어야 합니다.",
-    );
   const pubkey = field(row, "pubkey", 48),
     credentials = field(row, "withdrawal_credentials", 32),
     signature = field(row, "signature", 96);
@@ -88,20 +84,30 @@ export function validateDeposit(
       "The deposit data fork version does not match the Popcateum configuration.",
       "예치 데이터의 포크 버전이 Popcateum 설정과 다릅니다.",
     );
-  if (!credentials.startsWith("00") && !credentials.startsWith("01"))
+  const prefix = credentials.slice(0, 2);
+  if (!["00", "01", "02"].includes(prefix))
     throw new LocalizedError(
-      "Initial deposits require 0x00 or 0x01 withdrawal credentials.",
-      "초기 예치는 0x00 또는 0x01 출금 자격만 지원합니다.",
+      "Use 0x00, 0x01 or 0x02 withdrawal credentials.",
+      "출금 자격은 0x00, 0x01 또는 0x02를 사용하세요.",
+    );
+  const amount =
+    typeof row.amount === "string" && /^\d+$/.test(row.amount)
+      ? Number(row.amount)
+      : row.amount;
+  if (!validDepositAmount(amount, prefix === "02"))
+    throw new LocalizedError(
+      "Use whole gwei for the initial deposit. Enter 32–2,048 POP for 0x02, or exactly 32 POP for 0x00 and 0x01.",
+      "신규 예치액은 정수 gwei로 지정하세요. 0x02는 32~2,048 POP, 0x00과 0x01은 32 POP을 지원합니다.",
     );
   let withdrawalAddress: string | null = null;
-  if (credentials.startsWith("01")) {
+  if (prefix !== "00") {
     if (
       credentials.slice(2, 24) !== "0".repeat(22) ||
       credentials.slice(24) === "0".repeat(40)
     )
       throw new LocalizedError(
-        "The address or padding in the 0x01 withdrawal credentials is invalid.",
-        "0x01 출금 자격의 주소/패딩이 잘못되었습니다.",
+        `The address or padding in the 0x${prefix} withdrawal credentials is invalid.`,
+        `0x${prefix} 출금 자격의 주소 또는 패딩이 잘못되었습니다.`,
       );
     withdrawalAddress = getAddress("0x" + credentials.slice(24));
   } else if (credentials.slice(2) === "0".repeat(62))
@@ -113,6 +119,7 @@ export function validateDeposit(
     hexToBytes(pubkey),
     hexToBytes(credentials),
     hexToBytes(signature),
+    BigInt(amount),
   );
   if (
     bytesToHex(roots.dataRoot) !== field(row, "deposit_data_root", 32) ||
@@ -147,7 +154,7 @@ export function validateDeposit(
     signature: "0x" + signature,
     deposit_data_root: "0x" + bytesToHex(roots.dataRoot),
     deposit_message_root: "0x" + bytesToHex(roots.messageRoot),
-    amount: 32_000_000_000,
+    amount,
     fork_version: "0x" + fork,
     source,
     withdrawalAddress,

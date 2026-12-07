@@ -55,13 +55,12 @@ export function StakingHero({
           )
         ) : korean ? (
           <>
-            하나의 지갑에서 여러 검증자에게 <strong>32 POP</strong>씩 한 번에
-            예치하세요.
+            예치 파일에 서명된 금액을 확인하고 지갑에서 검증자별로 예치하세요.
           </>
         ) : (
           <>
-            Deposit <strong>32 POP</strong> per validator in one transaction
-            from your wallet.
+            Review the signed amount for each validator and deposit from your
+            wallet.
           </>
         )}
       </p>
@@ -74,14 +73,14 @@ export function StakingHero({
           <div className="mascot-canvas">
             <img
               className="logo-closed"
-              src="/arcade/popcateum-closed.png"
+              src="./arcade/popcateum-closed.png"
               width="304"
               height="399"
               alt=""
             />
             <img
               className="logo-open"
-              src="/arcade/popcateum.png"
+              src="./arcade/popcateum.png"
               width="304"
               height="399"
               alt=""

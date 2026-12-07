@@ -2,11 +2,12 @@ import { LocalizedError, type Locale } from "../i18n/locale";
 import popstar from "./popstar.json" with { type: "json" };
 import { getAddress, isAddress } from "ethers";
 export const CHAIN_ID = 1213;
+// First Prague execution block on Popcateum mainnet.
+export const PRAGUE_BLOCK = 9_005_834;
 export const GENESIS =
   "0x07fd751edea3b3a2d790002e4712b14e2d0e43670f25952d4734ee31b526fa1b";
 export const DEPOSIT_CODE_HASH =
   "0x6c029a231254fadb724d63be769f75eedd66362df034a3e663252b49d062a666";
-export const STAKE = 32n * 10n ** 18n;
 export const MAX_BATCH = 100;
 export interface NetworkConfig {
   chainId: number;

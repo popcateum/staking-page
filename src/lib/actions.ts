@@ -11,6 +11,7 @@ import {
   type JsonRpcApiProvider,
 } from "ethers";
 import { depositRoots } from "./depositRoots";
+import { beaconReader } from "./beaconApi";
 import { DEPOSIT_CODE_HASH, GENESIS, type NetworkConfig } from "./config";
 import { depositABI, checkNetwork, checkWallet, type Wallet } from "./network";
 
@@ -96,45 +97,6 @@ interface BeaconValidator {
     activation_epoch: string;
     exit_epoch: string;
   };
-}
-type Reply<T> = {
-  data: T;
-  finalized?: boolean;
-  execution_optimistic?: boolean;
-  version?: string;
-};
-function beaconReader(c: NetworkConfig) {
-  const url = new URL(c.beaconApiUrl || "/beacon-api", window.location.href);
-  if (
-    !["http:", "https:"].includes(url.protocol) ||
-    url.username ||
-    url.password ||
-    url.search ||
-    url.hash
-  )
-    throw new LocalizedError(
-      "Check the beacon API configuration.",
-      "비콘 API 설정을 확인하세요.",
-    );
-  async function get<T>(path: string): Promise<Reply<T>> {
-    const r = await fetch(url.href.replace(/\/$/, "") + "/eth/v1/" + path, {
-      cache: "no-store",
-      signal: AbortSignal.timeout(15000),
-    });
-    if (!r.ok || !r.headers.get("content-type")?.includes("json"))
-      throw new LocalizedError(
-        `Unable to reach the beacon API at ${path} (${r.status}).`,
-        `비콘 API에 연결할 수 없습니다. ${path} (${r.status})`,
-      );
-    const body = await r.json();
-    if (body.execution_optimistic === true || body.data == null)
-      throw new LocalizedError(
-        "Wait for the beacon node to finish verifying the execution block.",
-        "비콘 노드가 실행 블록 검증을 마칠 때까지 기다려 주세요.",
-      );
-    return body;
-  }
-  return get;
 }
 export async function loadSnapshot(
   c: NetworkConfig,
@@ -444,6 +406,22 @@ export async function quoteValue(
     );
   return BigInt(result);
 }
+export async function reviewedCalls(
+  c: NetworkConfig,
+  p: JsonRpcApiProvider,
+  account: string,
+  inputs: RequestInput[],
+  value: bigint,
+) {
+  const s = await loadSnapshot(c, p);
+  const calls = inputs.map((input) => buildRequest(s, account, input));
+  if ((await quoteValue(c, p, inputs[0])) !== value)
+    throw new LocalizedError(
+      "The request fee has changed. Review the request again.",
+      "요청 수수료가 변경되었습니다. 다시 검토하세요.",
+    );
+  return calls;
+}
 export async function sendAction(
   c: NetworkConfig,
   p: JsonRpcApiProvider,
@@ -454,13 +432,7 @@ export async function sendAction(
   stillCurrent: () => boolean,
   beforeSign: () => void,
 ) {
-  const s = await loadSnapshot(c, p),
-    { to, data } = buildRequest(s, account, input);
-  if ((await quoteValue(c, p, input)) !== value)
-    throw new LocalizedError(
-      "The request fee has changed. Review the request again.",
-      "요청 수수료가 변경되었습니다. 다시 검토하세요.",
-    );
+  const [{ to, data }] = await reviewedCalls(c, p, account, [input], value);
   const gas = await p.estimateGas({ from: account, to, data, value });
   if (input.kind === "topup") {
     const [balance, price] = await Promise.all([

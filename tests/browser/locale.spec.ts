@@ -85,12 +85,12 @@ test("uses the first supported preference and retranslates a worker error in pla
     buffer: Buffer.from('[{"amount":1}]'),
   });
   await expect(page.getByRole("alert")).toHaveText(
-    "validators.json · row 1: Each validator deposit must be exactly 32 POP.",
+    "validators.json · row 1: pubkey must be 48 bytes.",
   );
   const url = page.url();
   await page.evaluate(changeBrowserLanguages, ["fr-FR", "ko-KR", "en-US"]);
   await expect(page.getByRole("alert")).toHaveText(
-    "validators.json · 1번: 각 검증자의 예치량은 정확히 32 POP이어야 합니다.",
+    "validators.json · 1번: pubkey: 48바이트 값이 필요합니다.",
   );
   await expect(page.locator("html")).toHaveAttribute("lang", "ko");
   await expect(page).toHaveURL(url);

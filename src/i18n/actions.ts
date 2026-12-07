@@ -7,6 +7,30 @@ export const actionsCopy = {
     chooseTarget: "Select a target",
     source: "Source validator",
     selectEligible: "Select all validators that meet the age requirement",
+    selectUpgrades: "Select all eligible validators",
+    clearSelection: "Clear selection",
+    upgradeSelection: (n: number) => `Validators to switch (${n} selected)`,
+    noUpgrade:
+      "This wallet has no active 0x01 validators available to switch. Check the request history for earlier submissions.",
+    chooseUpgrade: "Select the validators you want to switch to 0x02.",
+    checkHistory: "Request already submitted",
+    totalRequestFees: "Total request fees at the quoted rate",
+    perRequestFee: "Fee per validator",
+    signingMethod: "How to submit",
+    singleTx: "One on-chain transaction",
+    walletBatch: "Wallet batch approval",
+    individual: "One transaction per validator",
+    singleAvailable:
+      "Your withdrawal account calls the request contract once per key in one transaction. The account pays the request fees and gas.",
+    singleUnavailable:
+      "This withdrawal account has no compatible batch executor on Popcateum. Select another submission method to continue.",
+    walletRecipient: "Transaction recipient (withdrawal account)",
+    groupSize: (n: number) => `${n} validators`,
+    atomicReview:
+      "The wallet accepts all selected keys in one request. Your wallet determines how many on-chain transactions it uses.",
+    sequentialReview:
+      "Your wallet will ask you to sign once per validator. If you decline a signature, the sequence stops and the remaining keys stay selected.",
+    batchId: "Wallet batch ID",
     topUpValidator: "Validator to top up",
     chooseValidator: "Select a validator",
     topUpAmount: "Top-up amount (POP)",
@@ -76,7 +100,7 @@ export const actionsCopy = {
     },
     descriptions: {
       upgrade:
-        "Switch to 0x02 and keep your withdrawal address. Your effective balance can grow to 2,048 POP. The switch is permanent.",
+        "Select one or more active 0x01 validators for this withdrawal wallet. Each switches permanently to 0x02 and can earn rewards on up to 2,048 POP.",
       topup:
         "Add POP to an existing compounding validator. Your withdrawal wallet sends the funds to the deposit contract. The balance updates after the beacon chain processes the deposit queue.",
       partial:
@@ -100,6 +124,30 @@ export const actionsCopy = {
     chooseTarget: "대상 선택",
     source: "보내는 검증자",
     selectEligible: "기간 조건을 충족한 검증자 모두 선택",
+    selectUpgrades: "전환 가능한 검증자 전체 선택",
+    clearSelection: "선택 해제",
+    upgradeSelection: (n: number) => `전환할 검증자 (선택 ${n}개)`,
+    noUpgrade:
+      "이 출금 지갑에서 전환할 수 있는 활성 0x01 검증자가 없습니다. 이미 제출한 요청은 요청 내역에서 확인하세요.",
+    chooseUpgrade: "0x02로 전환할 검증자를 선택하세요.",
+    checkHistory: "이미 요청함",
+    totalRequestFees: "현재 요율 기준 총 요청 수수료",
+    perRequestFee: "검증자당 요청 수수료",
+    signingMethod: "전송 방식",
+    singleTx: "온체인 거래 한 건",
+    walletBatch: "지갑 일괄 승인",
+    individual: "검증자별 개별 거래",
+    singleAvailable:
+      "출금 계정이 거래 한 건 안에서 공개키마다 요청 컨트랙트를 호출합니다. 요청 수수료와 가스비는 이 계정에서 지불합니다.",
+    singleUnavailable:
+      "이 출금 계정에는 Popcateum에서 여러 요청을 실행할 수 있는 호환 위임이 없습니다. 계속하려면 다른 전송 방식을 선택하세요.",
+    walletRecipient: "거래 수신 주소 (출금 계정)",
+    groupSize: (n: number) => `검증자 ${n}개`,
+    atomicReview:
+      "선택한 검증자를 지갑 요청 하나로 승인합니다. 온체인 거래 건수는 지갑이 결정합니다.",
+    sequentialReview:
+      "이 지갑은 검증자마다 서명을 요청합니다. 중간에 거절하면 전송을 멈추고 남은 검증자의 선택을 유지합니다.",
+    batchId: "지갑 일괄 요청 ID",
     topUpValidator: "추가 예치할 검증자",
     chooseValidator: "검증자 선택",
     topUpAmount: "추가 예치액 (POP)",
@@ -166,7 +214,7 @@ export const actionsCopy = {
     },
     descriptions: {
       upgrade:
-        "출금 주소를 유지하면서 0x02로 전환합니다. 유효 잔액은 최대 2,048 POP까지 늘어나며 전환은 되돌릴 수 없습니다.",
+        "같은 출금 지갑의 활성 0x01 검증자를 여러 개 선택할 수 있습니다. 각 키는 0x02로 영구 전환되며 최대 2,048 POP까지 보상에 반영됩니다.",
       topup:
         "기존 복리형 검증자에 POP을 추가합니다. 출금 지갑에서 예치 컨트랙트로 전송하며 비콘 예치 대기열 처리 후 잔액에 반영됩니다.",
       partial:

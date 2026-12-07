@@ -15,12 +15,20 @@ import batch from "../generated/batch.json" with { type: "json" };
 import deposit from "../generated/deposit.json" with { type: "json" };
 import {
   GENESIS,
+  PRAGUE_BLOCK,
   DEPOSIT_CODE_HASH,
-  STAKE,
   type NetworkConfig,
   configIssues,
 } from "./config";
 import type { Deposit } from "./deposits";
+import {
+  ACTIVATION_GWEI,
+  GWEI_PER_POP,
+  depositGroups,
+  totalGwei,
+  validDepositAmount,
+  type DepositPurpose,
+} from "./depositAmounts";
 export const batchABI = new Interface(batch.abi);
 export const depositABI = new Interface(deposit.abi);
 export interface Wallet {
@@ -32,6 +40,46 @@ export const walletRpc = (wallet: Wallet) =>
   new BrowserProvider(wallet, undefined, { cacheTimeout: -1 });
 export const calldata = (rows: Deposit[]) =>
   batchABI.encodeFunctionData("batchDeposit", [rows]);
+export function depositTransaction(
+  c: NetworkConfig,
+  rows: Deposit[],
+  purpose: DepositPurpose = "new",
+) {
+  if (
+    !rows.length ||
+    rows.some(
+      (d) =>
+        !validDepositAmount(
+          d.amount,
+          d.withdrawal_credentials.startsWith("0x02"),
+          purpose,
+        ),
+    )
+  )
+    throw new LocalizedError(
+      "Invalid deposit amount.",
+      "예치 금액이 잘못되었습니다.",
+    );
+  const value = totalGwei(rows) * BigInt(GWEI_PER_POP);
+  if (rows.every((d) => d.amount === ACTIVATION_GWEI))
+    return { to: c.batchAddress, value, data: calldata(rows) };
+  if (rows.length !== 1)
+    throw new LocalizedError(
+      "The standard deposit contract accepts one validator per transaction.",
+      "표준 예치 계약은 거래당 한 검증자의 예치를 받습니다.",
+    );
+  const [d] = rows;
+  return {
+    to: c.depositAddress,
+    value,
+    data: depositABI.encodeFunctionData("deposit", [
+      d.pubkey,
+      d.withdrawal_credentials,
+      d.signature,
+      d.deposit_data_root,
+    ]),
+  };
+}
 export function batchRuntime(target: string) {
   const bytes = getBytes(batch.deployedBytecode);
   for (const refs of Object.values(batch.immutableReferences))
@@ -135,6 +183,7 @@ export async function depositedKeys(
   return keys;
 }
 export interface Quote {
+  transaction: ReturnType<typeof depositTransaction>;
   gas: bigint;
   gasPrice: bigint;
   fee: bigint;
@@ -154,18 +203,34 @@ export async function prepare(
       "예치할 검증자를 선택하세요.",
     );
   await checkNetwork(p, c);
+  if (
+    c.deploymentMode === "popstar" ||
+    rows.some((d) => d.withdrawal_credentials.startsWith("0x02"))
+  ) {
+    // ethers' formatted Block omits the EIP-7685 requestsHash.
+    const head = await p.send("eth_getBlockByNumber", ["latest", false]);
+    const blockNumber = Number(head?.number);
+    if (
+      !/^0x[0-9a-f]{64}$/i.test(head?.requestsHash ?? "") ||
+      (c.deploymentMode === "popstar" &&
+        (!Number.isSafeInteger(blockNumber) || blockNumber < PRAGUE_BLOCK))
+    )
+      throw new LocalizedError(
+        "Your wallet RPC has not returned a Prague or later block with execution requests. Check the RPC and its sync status before depositing.",
+        "지갑 RPC에서 실행 요청을 지원하는 Prague 이후 블록을 확인할 수 없습니다. 예치하기 전에 RPC의 네트워크와 동기화 상태를 확인하세요.",
+      );
+  }
   const existing = await depositedKeys(p, c, progress);
   if (rows.some((d) => existing.has(d.pubkey)))
     throw new LocalizedError(
-      "A selected validator has already received a deposit. Remove it before proceeding.",
-      "이미 예치된 검증자가 포함되어 있습니다. 중복 예치는 진행하지 않습니다.",
+      "A selected public key already has a deposit. Sending more POP cannot recover an earlier deposit. Remove that key to continue.",
+      "이미 예치된 공개키가 있습니다. 추가 송금으로 이전 예치금을 복구할 수 없습니다. 해당 키를 선택에서 제외하세요.",
     );
+  const transaction = depositTransaction(c, depositGroups(rows)[0]);
   const [gas, price, balance, block] = await Promise.all([
     p.estimateGas({
       from: account,
-      to: c.batchAddress,
-      value: STAKE * BigInt(rows.length),
-      data: calldata(rows),
+      ...transaction,
     }),
     p.send("eth_gasPrice", []),
     p.getBalance(account, "pending"),
@@ -178,12 +243,13 @@ export async function prepare(
       "This batch exceeds the block gas limit. Select fewer validators.",
       "블록 가스 한도를 초과합니다. 선택한 검증자 수를 줄이세요.",
     );
-  if (balance < STAKE * BigInt(rows.length) + limit * gasPrice)
+  if (balance < totalGwei(rows) * BigInt(GWEI_PER_POP) + limit * gasPrice)
     throw new LocalizedError(
       "Your POP balance does not cover the deposit and the maximum gas fee.",
       "예치금과 최대 수수료를 지불할 POP 잔액이 부족합니다.",
     );
   return {
+    transaction,
     gas: limit,
     gasPrice,
     fee: limit * gasPrice,
@@ -194,8 +260,10 @@ export async function prepare(
 export interface Intent {
   account: string;
   rows: Deposit[];
+  remainingKeys?: string[];
   created: string;
   hash?: string;
+  blockNumber?: number;
   state: "pending" | "confirmed" | "reverted";
 }
 export const storageKey = (c: NetworkConfig, a: string) =>
@@ -217,11 +285,28 @@ export function loadIntent(c: NetworkConfig, a: string): Intent | null {
       !Array.isArray(parsed.rows) ||
       !parsed.rows.length ||
       parsed.rows.length > 100 ||
+      (parsed.remainingKeys !== undefined &&
+        (!Array.isArray(parsed.remainingKeys) ||
+          parsed.remainingKeys.length + parsed.rows.length > 100 ||
+          !parsed.remainingKeys.every(
+            (key) => typeof key === "string" && /^0x[0-9a-f]{96}$/.test(key),
+          ))) ||
+      (parsed.blockNumber !== undefined &&
+        (!Number.isSafeInteger(parsed.blockNumber) ||
+          parsed.blockNumber < 0)) ||
       (parsed.hash !== undefined && !/^0x[0-9a-fA-F]{64}$/.test(parsed.hash))
     )
       throw new Error("invalid journal");
     for (const row of parsed.rows) {
-      if (!row || row.amount !== 32_000_000_000)
+      if (
+        !row ||
+        typeof row.withdrawal_credentials !== "string" ||
+        !validDepositAmount(
+          row.amount,
+          row.withdrawal_credentials.startsWith("0x02"),
+          "recorded",
+        )
+      )
         throw new Error("invalid journal deposit");
       for (const [key, bytes] of [
         ["pubkey", 48],
@@ -295,18 +380,21 @@ export async function verifyIntent(
     p.getTransaction(i.hash),
     p.getTransactionReceipt(i.hash),
   ]);
-  if (!tx || !r) return { state: "pending" as const, confirmations: 0 };
+  if (!tx)
+    return { state: "pending" as const, confirmations: 0, matched: false };
+  const expected = depositTransaction(c, i.rows, "recorded");
   if (
     tx.chainId !== 1213n ||
     tx.from.toLowerCase() !== i.account.toLowerCase() ||
-    tx.to?.toLowerCase() !== c.batchAddress.toLowerCase() ||
-    tx.value !== STAKE * BigInt(i.rows.length) ||
-    tx.data.toLowerCase() !== calldata(i.rows).toLowerCase()
+    tx.to?.toLowerCase() !== expected.to.toLowerCase() ||
+    tx.value !== expected.value ||
+    tx.data.toLowerCase() !== expected.data.toLowerCase()
   )
     throw new LocalizedError(
       "The transaction does not match the saved deposit request.",
       "거래가 저장된 예치 요청과 일치하지 않습니다.",
     );
+  if (!r) return { state: "pending" as const, confirmations: 0 };
   const block = await p.getBlock(r.blockNumber);
   if (block?.hash !== r.blockHash)
     throw new LocalizedError(
@@ -353,18 +441,27 @@ export async function verifyIntent(
         "예치 인덱스가 연속적이지 않습니다.",
       );
     previousIndex = index;
+    const amount = getBytes(args.amount);
     if (
       args.pubkey.toLowerCase() !== d.pubkey ||
       args.withdrawal_credentials.toLowerCase() !== d.withdrawal_credentials ||
       args.signature.toLowerCase() !== d.signature ||
-      args.amount !== "0x0040597307000000"
+      amount.length !== 8 ||
+      new DataView(amount.buffer, amount.byteOffset, 8).getBigUint64(
+        0,
+        true,
+      ) !== BigInt(d.amount)
     )
       throw new LocalizedError(
         "The deposit event data does not match the request.",
         "예치 이벤트 내용이 일치하지 않습니다.",
       );
   }
-  return { state: "confirmed" as const, confirmations };
+  return {
+    state: "confirmed" as const,
+    confirmations,
+    blockNumber: r.blockNumber,
+  };
 }
 export const pop = (wei: bigint, languageTag = "ko") =>
   Number(formatEther(wei)).toLocaleString(languageTag, {

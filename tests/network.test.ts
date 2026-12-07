@@ -6,13 +6,55 @@ import { join } from "node:path";
 import { keccak256, type JsonRpcProvider } from "ethers";
 import mainnet from "../public/network.json" with { type: "json" };
 import rehearsal from "./fixtures/rehearsal-network.json" with { type: "json" };
-import { batchRuntime, checkNetwork } from "../src/lib/network";
+import {
+  batchRuntime,
+  checkNetwork,
+  depositTransaction,
+  loadIntent,
+  depositABI,
+} from "../src/lib/network";
+import { fixture } from "./fixture";
 import {
   parseConfig,
   configIssues,
   GENESIS,
   DEPOSIT_CODE_HASH,
 } from "../src/lib/config";
+it("can read and reconstruct an older sub-32 POP receipt while blocking a new payment", () => {
+  const c = parseConfig(mainnet);
+  const signed = fixture(1, c.genesisForkVersion, 2, 16_000_000_000);
+  const account = "0x" + "11".repeat(20);
+  const row = {
+    ...signed,
+    pubkey: "0x" + signed.pubkey,
+    withdrawal_credentials: "0x" + signed.withdrawal_credentials,
+    signature: "0x" + signed.signature,
+    deposit_data_root: "0x" + signed.deposit_data_root,
+  };
+  const record = {
+    account,
+    rows: [row],
+    state: "pending",
+    created: "2026-12-03",
+  };
+  vi.stubGlobal("localStorage", { getItem: () => JSON.stringify(record) });
+  try {
+    const saved = loadIntent(c, account)!;
+    expect(() => depositTransaction(c, saved.rows)).toThrow();
+    expect(depositTransaction(c, saved.rows, "recorded")).toEqual({
+      to: c.depositAddress,
+      value: 16n * 10n ** 18n,
+      data: depositABI.encodeFunctionData("deposit", [
+        row.pubkey,
+        row.withdrawal_credentials,
+        row.signature,
+        row.deposit_data_root,
+      ]),
+    });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 it("generates matching verified config and preserves the unset fork", () => {
   const dir = mkdtempSync(join(tmpdir(), "pop-page-config-"));
   try {

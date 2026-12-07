@@ -7,25 +7,43 @@ import {
 } from "./i18n/locale";
 import { useLocale } from "./i18n/useLocale";
 import { depositCopy } from "./i18n/deposit";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { toQuantity } from "ethers";
 import {
   parseConfig,
   configIssues,
   short,
-  STAKE,
+  PRAGUE_BLOCK,
   type NetworkConfig,
 } from "./lib/config";
 import { type Deposit } from "./lib/deposits";
+import {
+  ACTIVATION_GWEI,
+  depositGroups,
+  formatDepositAmount,
+  totalGwei,
+} from "./lib/depositAmounts";
 import type { ValidationReply } from "./lib/validator.worker";
 import { StakingHero, WindowBar } from "./StakingLayout";
 import { WalletButton } from "./WalletButton";
 import {
+  readWalletPreference,
+  saveWalletPreference,
+  walletPreferenceKey,
+} from "./lib/walletPreference";
+import {
   walletRpc,
+  walletAccount,
   prepare,
   checkWallet,
   checkWalletActivation,
-  calldata,
   saveIntent,
   loadIntent,
   storageKey,
@@ -42,7 +60,22 @@ declare global {
     ethereum?: Wallet;
   }
 }
-type Choice = { name: string; id: string; provider: Wallet };
+type Choice = { name: string; id: string; rdns?: string; provider: Wallet };
+function matchesWallet(candidate: Choice, id: string) {
+  return id === "injected"
+    ? candidate.provider === window.ethereum
+    : (candidate.rdns ?? candidate.id) === id;
+}
+function resumeSelection(fileKeys: Set<string>, saved: Intent | null) {
+  if (!saved?.remainingKeys) return null;
+  const keys = [
+    ...(saved.state === "confirmed" ? [] : saved.rows.map((row) => row.pubkey)),
+    ...saved.remainingKeys,
+  ];
+  return keys.length && keys.every((key) => fileKeys.has(key))
+    ? new Set(keys)
+    : null;
+}
 function download(value: unknown, name: string) {
   const url = URL.createObjectURL(
     new Blob([JSON.stringify(value, null, 2)], { type: "application/json" }),
@@ -82,11 +115,30 @@ export default function App() {
     [recovery, setRecovery] = useState("");
   const fileRef = useRef<HTMLInputElement>(null),
     epoch = useRef(0);
-  const wallet = choices.find((c) => c.id === choice)?.provider;
+  const [previousWallet] = useState(readWalletPreference);
+  const mayRestore = useRef(true);
+  const connectionRequest = useRef(0);
+  const remembered =
+    previousWallet && previousWallet !== "disconnected"
+      ? choices.filter((c) => matchesWallet(c, previousWallet.provider))
+      : [];
+  const restoreChoice =
+    remembered.length === 1
+      ? remembered[0]
+      : previousWallet === null && choices.length === 1
+        ? choices[0]
+        : undefined;
+  const selectedWallet =
+    choices.find((c) => c.id === choice) ?? restoreChoice ?? choices[0];
+  const wallet = selectedWallet?.provider;
   const picked = rows.filter((r) => selected.has(r.pubkey));
+  const groups = depositGroups(picked);
+  const currentRows = groups[0] || [];
+  const showAmount = (gwei: bigint | number) =>
+    formatDepositAmount(gwei, languageTag);
   const issues = config ? configIssues(config, locale) : [t.loadingConfig];
   useEffect(() => {
-    fetch("/network.json", { cache: "no-store" })
+    fetch("./network.json", { cache: "no-store" })
       .then((r) => {
         if (!r.ok)
           throw new LocalizedError(
@@ -99,36 +151,116 @@ export default function App() {
       .catch((e) => setError(errorText(e)));
     const listener = (event: Event) => {
       const d = (event as CustomEvent).detail;
-      if (d?.info?.uuid && d?.provider)
-        setChoices((old) =>
-          old.some((x) => x.id === d.info.uuid)
-            ? old
-            : [
-                ...old,
-                { id: d.info.uuid, name: d.info.name, provider: d.provider },
-              ],
-        );
+      if (!d?.info?.uuid || !d?.provider) return;
+      setChoices((old) => {
+        if (
+          old.some(
+            (x) =>
+              x.id === d.info.uuid || (x.provider === d.provider && x.rdns),
+          )
+        )
+          return old;
+        const announced = {
+          id: d.info.uuid,
+          name: d.info.name,
+          rdns: d.info.rdns,
+          provider: d.provider,
+        };
+        return old.some((x) => x.provider === d.provider)
+          ? old.map((x) =>
+              x.provider === d.provider ? { ...announced, id: x.id } : x,
+            )
+          : [...old, announced];
+      });
     };
     window.addEventListener("eip6963:announceProvider", listener);
     window.dispatchEvent(new Event("eip6963:requestProvider"));
-    if (window.ethereum)
-      setChoices((old) =>
-        old.length
-          ? old
-          : [
-              {
-                id: "injected",
-                name: "",
-                provider: window.ethereum!,
-              },
-            ],
-      );
-    return () =>
+    function detectInjected() {
+      const provider = window.ethereum;
+      if (provider)
+        setChoices((old) =>
+          old.length ? old : [{ id: "injected", name: "", provider }],
+        );
+    }
+    detectInjected();
+    window.addEventListener("ethereum#initialized", detectInjected);
+    return () => {
       window.removeEventListener("eip6963:announceProvider", listener);
+      window.removeEventListener("ethereum#initialized", detectInjected);
+    };
   }, []);
+  const finishConnection = useCallback(
+    (network: NetworkConfig, candidate: Choice, address: string) => {
+      const saved = loadIntent(network, address);
+      const resumed = resumeSelection(
+        new Set(rows.map((row) => row.pubkey)),
+        saved,
+      );
+      if (resumed) setSelected(resumed);
+      setChoice(candidate.id);
+      setAccount(address);
+      setIntent(saved);
+      setQuote(null);
+      mayRestore.current = false;
+      saveWalletPreference({
+        provider:
+          candidate.rdns ??
+          (candidate.provider === window.ethereum ? "injected" : candidate.id),
+        account: address,
+      });
+    },
+    [rows],
+  );
   useEffect(() => {
-    if (!choice && choices.length) setChoice(choices[0].id);
-  }, [choices, choice]);
+    if (
+      !mayRestore.current ||
+      !config ||
+      !restoreChoice ||
+      selectedWallet !== restoreChoice
+    )
+      return;
+    const candidate = restoreChoice;
+    const network = config;
+    const version = epoch.current;
+    let cancelled = false;
+    const current = () =>
+      !cancelled && mayRestore.current && version === epoch.current;
+    async function restore() {
+      let address: string;
+      try {
+        address = await walletAccount(candidate.provider);
+        if (
+          !/^0x[0-9a-f]{40}$/i.test(address) ||
+          (previousWallet &&
+            previousWallet !== "disconnected" &&
+            previousWallet.account.toLowerCase() !== address.toLowerCase())
+        )
+          return;
+        await checkWallet(candidate.provider, address, network);
+      } catch {
+        // A locked wallet, another chain or an unavailable RPC leaves manual connect available.
+        return;
+      }
+      if (!current()) return;
+      const latest = readWalletPreference();
+      if (
+        latest === "disconnected" ||
+        (latest &&
+          (!matchesWallet(candidate, latest.provider) ||
+            latest.account.toLowerCase() !== address.toLowerCase()))
+      )
+        return;
+      try {
+        finishConnection(network, candidate, address);
+      } catch (e) {
+        setError(errorText(e));
+      }
+    }
+    void restore();
+    return () => {
+      cancelled = true;
+    };
+  }, [config, restoreChoice, selectedWallet, previousWallet, finishConnection]);
   useEffect(() => {
     if (!wallet) return;
     const changed = () => {
@@ -197,6 +329,12 @@ export default function App() {
     }
   }
   function disconnect() {
+    saveWalletPreference("disconnected");
+    resetConnection();
+  }
+  function resetConnection() {
+    mayRestore.current = false;
+    connectionRequest.current++;
     epoch.current++;
     setAccount("");
     setQuote(null);
@@ -207,13 +345,27 @@ export default function App() {
     setError(null);
     setNotice(null);
   }
+  useEffect(() => {
+    const changed = (e: StorageEvent) => {
+      if (
+        e.key === walletPreferenceKey &&
+        readWalletPreference() === "disconnected"
+      )
+        resetConnection();
+    };
+    window.addEventListener("storage", changed);
+    return () => window.removeEventListener("storage", changed);
+  }, []);
   async function connect() {
+    mayRestore.current = false;
+    const request = ++connectionRequest.current;
     await action(async () => {
-      if (!wallet || !config)
+      if (!wallet || !selectedWallet || !config)
         throw new LocalizedError(
           "Install a browser wallet extension, then refresh this page.",
           "브라우저 확장 지갑을 설치한 뒤 새로고침하세요.",
         );
+      setChoice(selectedWallet.id);
       await wallet.request({ method: "eth_requestAccounts" });
       if (BigInt(await wallet.request({ method: "eth_chainId" })) !== 1213n) {
         try {
@@ -248,17 +400,17 @@ export default function App() {
           });
         }
       }
-      const accounts = await wallet.request({ method: "eth_accounts" });
-      if (!accounts[0])
+      const version = epoch.current;
+      const address = await walletAccount(wallet);
+      if (!address)
         throw new LocalizedError(
           "Select an account in your wallet.",
           "선택된 지갑 계정이 없습니다.",
         );
       await checkWalletActivation(wallet, config);
-      const saved = loadIntent(config, accounts[0]);
-      setAccount(accounts[0]);
-      setIntent(saved);
-      setQuote(null);
+      if (version !== epoch.current || request !== connectionRequest.current)
+        return;
+      finishConnection(config, selectedWallet, address);
     });
   }
   async function upload(files: FileList | null) {
@@ -321,7 +473,8 @@ export default function App() {
         worker.postMessage({ files: data, fork: config.genesisForkVersion });
       });
       setRows(result);
-      setSelected(new Set(result.map((r) => r.pubkey)));
+      const fileKeys = new Set(result.map((r) => r.pubkey));
+      setSelected(resumeSelection(fileKeys, intent) ?? fileKeys);
       setNotice(
         localized(
           `Verified SSZ roots and BLS signatures for ${result.length} ${result.length === 1 ? "validator" : "validators"}.`,
@@ -406,9 +559,22 @@ export default function App() {
                 "The gas fee has increased. Close the review and check the deposit again.",
                 "수수료가 증가했습니다. 검토 창을 닫고 다시 확인하세요.",
               );
+            if (
+              fresh.transaction.data !== quote.transaction.data ||
+              fresh.transaction.value !== quote.transaction.value ||
+              fresh.transaction.to !== quote.transaction.to
+            )
+              throw new LocalizedError(
+                "The deposit changed. Review the transaction again.",
+                "예치 내용이 바뀌었습니다. 거래를 다시 검토하세요.",
+              );
             const next: Intent = {
               account: a,
-              rows: ds,
+              rows: currentRows,
+              remainingKeys: groups
+                .slice(1)
+                .flat()
+                .map((row) => row.pubkey),
               created: new Date().toISOString(),
               state: "pending",
             };
@@ -428,9 +594,8 @@ export default function App() {
                   {
                     chainId: "0x4bd",
                     from: a,
-                    to: c.batchAddress,
-                    value: toQuantity(STAKE * BigInt(ds.length)),
-                    data: calldata(ds),
+                    ...fresh.transaction,
+                    value: toQuantity(fresh.transaction.value),
                     gas: toQuantity(fresh.gas),
                     gasPrice: toQuantity(fresh.gasPrice),
                   },
@@ -452,8 +617,9 @@ export default function App() {
               );
             } catch (e) {
               if ((e as { code: number }).code === 4001) {
-                localStorage.removeItem(storageKey(c, a));
-                setIntent(null);
+                if (old) saveIntent(c, old);
+                else localStorage.removeItem(storageKey(c, a));
+                setIntent(old);
               } else
                 setNotice(
                   localized(
@@ -473,18 +639,48 @@ export default function App() {
   async function recover() {
     await action(async () => {
       if (!config || !intent || !wallet || !account) return;
-      const next = { ...intent, hash: intent.hash || recovery.trim() };
+      const next: Intent = { ...intent, hash: intent.hash || recovery.trim() };
+      const version = epoch.current;
       const p = walletRpc(wallet);
       try {
         const result = await verifyIntent(p, config, next);
+        if (version !== epoch.current) return;
         next.state = result.state;
-        saveIntent(config, next);
+        next.blockNumber = result.blockNumber;
+        if (result.matched === false && !intent.hash) delete next.hash;
+        const updateRecord = () => {
+          const latest = loadIntent(config, account);
+          if (
+            !latest ||
+            latest.created !== intent.created ||
+            (latest.hash && latest.hash !== next.hash)
+          )
+            throw new LocalizedError(
+              "The deposit record changed in another tab. Reconnect to load it.",
+              "다른 탭에서 예치 기록이 변경되었습니다. 지갑을 다시 연결하세요.",
+            );
+          saveIntent(config, next);
+        };
+        if (navigator.locks)
+          await navigator.locks.request(
+            storageKey(config, account),
+            updateRecord,
+          );
+        else updateRecord();
+        if (version !== epoch.current) return;
         setIntent(next);
+        if (result.state === "confirmed") {
+          const done = new Set(next.rows.map((row) => row.pubkey));
+          setSelected(
+            (previous) =>
+              new Set([...previous].filter((key) => !done.has(key))),
+          );
+        }
         setNotice(
           result.state === "confirmed"
             ? localized(
-                `Deposit confirmed with ${result.confirmations} block ${result.confirmations === 1 ? "confirmation" : "confirmations"}. The beacon chain activates validators separately.`,
-                `예치 완료 · ${result.confirmations}개 블록 확인. 비콘 체인의 검증자 활성화는 별도입니다.`,
+                `Deposit events verified in execution block ${result.blockNumber} (${result.confirmations} ${result.confirmations === 1 ? "confirmation" : "confirmations"}).`,
+                `실행 블록 ${result.blockNumber}에서 예치 이벤트를 확인했습니다 (블록 확인 ${result.confirmations}개).`,
               )
             : result.state === "reverted"
               ? localized(
@@ -508,7 +704,7 @@ export default function App() {
       <header className="site-header" lang="en" translate="no">
         <div className="header-inner page-width">
           <a className="brand" href="/" aria-label="Popcateum staking home">
-            <img src="/arcade/popcateum.png" width="304" height="399" alt="" />
+            <img src="./arcade/popcateum.png" width="304" height="399" alt="" />
             <span className="wordmark">
               Popcateum
               <span>Staking</span>
@@ -539,14 +735,10 @@ export default function App() {
               <select
                 aria-label="Choose a wallet"
                 disabled={busy}
-                value={choice}
+                value={selectedWallet?.id ?? ""}
                 onChange={(e) => {
+                  disconnect();
                   setChoice(e.target.value);
-                  setAccount("");
-                  setIntent(null);
-                  setQuote(null);
-                  setReview(false);
-                  epoch.current++;
                 }}
               >
                 {choices.map((c) => (
@@ -775,8 +967,11 @@ export default function App() {
                                         ? short(d.withdrawalAddress)
                                         : t.blsCredentials}
                                     </code>
+                                    {d.withdrawal_credentials.startsWith(
+                                      "0x02",
+                                    ) && <small>{t.compounding}</small>}
                                   </td>
-                                  <td>32 POP</td>
+                                  <td>{showAmount(d.amount)} POP</td>
                                 </tr>
                               ))}
                             </tbody>
@@ -799,7 +994,7 @@ export default function App() {
                     <div className="balance-display">
                       <span>{t.totalDeposit}</span>
                       <div className="total">
-                        {(picked.length * 32).toLocaleString(languageTag)}
+                        {showAmount(totalGwei(picked))}
                         <span>POP</span>
                       </div>
                     </div>
@@ -809,12 +1004,8 @@ export default function App() {
                         <dd>{t.itemCount(picked.length)}</dd>
                       </div>
                       <div>
-                        <dt>{t.perValidator}</dt>
-                        <dd>32 POP</dd>
-                      </div>
-                      <div>
                         <dt>{t.transactions}</dt>
-                        <dd>{t.transactionCount(picked.length ? 1 : 0)}</dd>
+                        <dd>{t.transactionCount(groups.length)}</dd>
                       </div>
                       <div>
                         <dt>{t.maxGas}</dt>
@@ -862,6 +1053,9 @@ export default function App() {
                   <section>
                     <h3>{t.beaconRecords}</h3>
                     <p>{t.batchExplanation}</p>
+                    {config?.deploymentMode === "popstar" && (
+                      <p>{t.depositRequests}</p>
+                    )}
                   </section>
                   <section>
                     <h3>{t.afterDeposit}</h3>
@@ -894,8 +1088,7 @@ export default function App() {
                     </button>
                     <p>
                       {t.validatorCount(intent.rows.length)} ·{" "}
-                      {(intent.rows.length * 32).toLocaleString(languageTag)}{" "}
-                      POP ·{" "}
+                      {showAmount(totalGwei(intent.rows))} POP ·{" "}
                       <time dateTime={intent.created}>
                         {formatTimestamp(intent.created, languageTag)}
                       </time>
@@ -913,7 +1106,21 @@ export default function App() {
                     <button disabled={busy} onClick={recover}>
                       {t.checkResult}
                     </button>
-                    <p className="muted">{t.recoveryHint}</p>
+                    {intent.state === "confirmed" && (
+                      <p className="muted">
+                        {config?.deploymentMode === "popstar" &&
+                        intent.blockNumber !== undefined &&
+                        intent.blockNumber < PRAGUE_BLOCK
+                          ? t.legacyReceipt
+                          : t.confirmedReceipt}
+                      </p>
+                    )}
+                    {intent.state === "pending" && (
+                      <p className="muted">{t.recoveryHint}</p>
+                    )}
+                    {!!intent.remainingKeys?.length && (
+                      <p>{t.remainingDeposits(intent.remainingKeys.length)}</p>
+                    )}
                   </div>
                 </section>
               )}
@@ -946,22 +1153,29 @@ export default function App() {
               )}
               <p>
                 <strong>
-                  {t.validatorCount(picked.length)} ·{" "}
-                  {(picked.length * 32).toLocaleString(languageTag)} POP
+                  {t.validatorCount(currentRows.length)} ·{" "}
+                  {showAmount(totalGwei(currentRows))} POP
                 </strong>
               </p>
+              <p>
+                {t.contractForTransaction} <code>{quote.transaction.to}</code>
+              </p>
+              {groups.length > 1 && <p>{t.splitReview(groups.length - 1)}</p>}
               <p>
                 {t.maxGas} {pop(quote.fee, languageTag)} POP
               </p>
               <div className="review-addresses">
-                {picked.map((r, i) => (
+                {currentRows.map((r, i) => (
                   <div key={r.pubkey}>
                     <small>
-                      #{i + 1} {short(r.pubkey)}
+                      #{i + 1} {short(r.pubkey)} · {showAmount(r.amount)} POP
                     </small>
                     <code>
                       {r.withdrawalAddress || r.withdrawal_credentials}
                     </code>
+                    {r.withdrawal_credentials.startsWith("0x02") && (
+                      <small>{t.compounding}</small>
+                    )}
                     {r.withdrawalAddress?.toLowerCase() !==
                       account.toLowerCase() && (
                       <small>
@@ -991,7 +1205,9 @@ export default function App() {
                   disabled={busy || !ack}
                   onClick={send}
                 >
-                  {t.sendDeposit}
+                  {currentRows[0]?.amount === ACTIVATION_GWEI
+                    ? t.sendDeposit
+                    : t.sendDirect}
                 </button>
               </div>
             </div>

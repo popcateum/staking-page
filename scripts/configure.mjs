@@ -134,8 +134,12 @@ const config = {
   chainId: 1213,
   ...deployment,
   ...(rpc && { rpcUrl: rpc.href }),
-  beaconApiUrl: options["--beacon-api"] || "/beacon-api",
-  beaconGenesisValidatorsRoot: options["--beacon-genesis-root"] || "",
+  beaconApiUrl:
+    options["--beacon-api"] || deployment.beaconApiUrl || "/beacon-api",
+  beaconGenesisValidatorsRoot:
+    options["--beacon-genesis-root"] ||
+    deployment.beaconGenesisValidatorsRoot ||
+    "",
   explorerUrl: explorer,
   confirmations,
 };

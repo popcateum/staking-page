@@ -32,6 +32,19 @@ export class LocalizedError extends Error {
   }
 }
 
+function walletRpcFetchFailed(value: unknown): boolean {
+  const rpc = value as {
+    code?: unknown;
+    message?: unknown;
+    data?: { cause?: { message?: unknown } };
+  } | null;
+  return (
+    rpc?.code === -32603 &&
+    (rpc.message === "Failed to fetch" ||
+      rpc.data?.cause?.message === "Failed to fetch")
+  );
+}
+
 export function errorText(error: unknown): LocalizedText {
   if (error instanceof LocalizedError) return error.text;
   if (typeof error === "object" && error !== null && "code" in error) {
@@ -65,6 +78,16 @@ export function errorText(error: unknown): LocalizedText {
           "네트워크에 연결하지 못했습니다. 연결 상태를 확인한 뒤 다시 시도하세요.",
         );
     }
+    const wrapped = error as { error?: unknown; info?: { error?: unknown } };
+    if (
+      walletRpcFetchFailed(error) ||
+      walletRpcFetchFailed(wrapped.error) ||
+      walletRpcFetchFailed(wrapped.info?.error)
+    )
+      return localized(
+        "Your wallet could not reach its Popcateum RPC. Check the RPC URL in your wallet’s network settings and whether the server is online.",
+        "지갑에서 Popcateum RPC에 연결할 수 없습니다. 지갑의 네트워크 설정에서 RPC 주소를 확인하고 서버가 온라인인지 확인하세요.",
+      );
   }
   const detail =
     typeof error === "object" && error !== null && "message" in error

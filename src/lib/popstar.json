@@ -3,5 +3,7 @@
   "batchAddress": "0x909ca70000000000000000000000000000000002",
   "depositDeploymentBlock": 8905000,
   "depositDeploymentBlockHash": "0x6daf425e50f48a5baafa733fea0742784f58e8147d72668eed8331f38e66863e",
-  "genesisForkVersion": "0x909ca700"
+  "genesisForkVersion": "0x909ca700",
+  "beaconGenesisValidatorsRoot": "0x4ac30c0a8a8e768aa9c1d22ce6cc750dccc5dd7e36d6914c98a72e2b6a93c6d8",
+  "beaconApiUrl": "https://dataseed.popcateum.org/beacon-api"
 }
