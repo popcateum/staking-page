@@ -9,6 +9,12 @@
   "genesisForkVersion": "0x909ca700",
   "beaconGenesisValidatorsRoot": "0x4ac30c0a8a8e768aa9c1d22ce6cc750dccc5dd7e36d6914c98a72e2b6a93c6d8",
   "beaconApiUrl": "https://dataseed.popcateum.org/beacon-api",
+  "batchV2": {
+    "address": "0xB58274b42eC0e792a95dBF97a3Fdbdaa3485cE5b",
+    "deploymentBlock": 9073545,
+    "deploymentBlockHash": "0xa3aec8561d85096e4d5b2b383b829bf4ffdbabe9957e5f538093a54f17924ffe",
+    "deploymentTxHash": "0x1bd73d9f23a2a792a47279ab1ca7f7ea245d26e55996cbbb7696397ac0a10d94"
+  },
   "explorerUrl": "",
   "confirmations": 3
 }
