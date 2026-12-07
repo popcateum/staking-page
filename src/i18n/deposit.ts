@@ -53,6 +53,8 @@ export const depositCopy = {
     beaconRecords: "How deposits reach the beacon chain",
     batchExplanation:
       "32 POP entries are sent together through BatchDeposit. Each other signed amount is sent separately to the standard deposit contract.",
+    batchV2Explanation:
+      "Up to 100 validators are deposited to in one transaction, using each file’s signed amount. Compounding (0x02) validators support 32–2,048 POP each. If any deposit fails, the entire batch reverts.",
     contractForTransaction: "Receiving contract",
     splitReview: (n: number) =>
       `Review and sign this transaction first. After confirmation, review the remaining ${n} individually.`,
@@ -147,6 +149,8 @@ export const depositCopy = {
     beaconRecords: "예치가 비콘 체인에 전달되는 과정",
     batchExplanation:
       "32 POP 항목은 일괄 예치 계약으로 묶어 전송합니다. 그 외 금액은 파일에 서명된 금액대로 각 검증자에 대해 표준 예치 계약으로 전송합니다.",
+    batchV2Explanation:
+      "최대 100개 검증자에 파일에 서명된 금액대로 한 거래로 예치합니다. 복리형(0x02)은 각각 32~2,048 POP을 지원하며, 하나라도 실패하면 전체 예치가 취소됩니다.",
     contractForTransaction: "이번 거래의 예치 계약",
     splitReview: (n: number) =>
       `이번 거래를 먼저 서명하세요. 거래가 확인되면 남은 ${n}건을 차례로 검토하고 서명합니다.`,

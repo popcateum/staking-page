@@ -9,6 +9,28 @@ export const GENESIS =
 export const DEPOSIT_CODE_HASH =
   "0x6c029a231254fadb724d63be769f75eedd66362df034a3e663252b49d062a666";
 export const MAX_BATCH = 100;
+export const MAX_TRANSACTION_GAS = 16_777_216n;
+export interface BatchV2Deployment {
+  address: string;
+  deploymentBlock: number;
+  deploymentBlockHash: string;
+  deploymentTxHash: string;
+}
+export function validBatchV2Deployment(v: unknown): v is BatchV2Deployment {
+  if (!v || typeof v !== "object") return false;
+  const b = v as BatchV2Deployment;
+  return (
+    typeof b.address === "string" &&
+    isAddress(b.address) &&
+    !/^0x0{40}$/i.test(b.address) &&
+    Number.isSafeInteger(b.deploymentBlock) &&
+    b.deploymentBlock >= 0 &&
+    typeof b.deploymentBlockHash === "string" &&
+    /^0x[0-9a-f]{64}$/i.test(b.deploymentBlockHash) &&
+    typeof b.deploymentTxHash === "string" &&
+    /^0x[0-9a-f]{64}$/i.test(b.deploymentTxHash)
+  );
+}
 export interface NetworkConfig {
   chainId: number;
   chainName: string;
@@ -22,6 +44,7 @@ export interface NetworkConfig {
   depositDeploymentBlockHash: string;
   depositDeploymentTxHash: string;
   batchAddress: string;
+  batchV2?: BatchV2Deployment;
   genesisForkVersion: string;
   confirmations: number;
 }
@@ -32,6 +55,11 @@ export function parseConfig(input: unknown): NetworkConfig {
       "네트워크 설정을 읽을 수 없습니다.",
     );
   const x = input as Record<string, unknown>;
+  if (x.batchV2 !== undefined && !validBatchV2Deployment(x.batchV2))
+    throw new LocalizedError(
+      "Invalid BatchDepositV2 deployment record.",
+      "BatchDepositV2 배포 기록이 잘못되었습니다.",
+    );
   if (x.chainId !== CHAIN_ID)
     throw new LocalizedError(
       "The Popcateum chain ID must be 1213.",
@@ -131,6 +159,7 @@ export function parseConfig(input: unknown): NetworkConfig {
     explorerUrl,
     depositAddress: address("depositAddress"),
     batchAddress: address("batchAddress"),
+    ...(x.batchV2 !== undefined && { batchV2: x.batchV2 as BatchV2Deployment }),
     depositDeploymentBlock: deploymentBlock as number | null,
     depositDeploymentBlockHash: hash,
     depositDeploymentTxHash: txHash,

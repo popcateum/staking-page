@@ -12,6 +12,7 @@ import {
 } from "ethers";
 import popstar from "./popstar.json" with { type: "json" };
 import batch from "../generated/batch.json" with { type: "json" };
+import batchV2 from "../generated/batch-v2.json" with { type: "json" };
 import deposit from "../generated/deposit.json" with { type: "json" };
 import {
   GENESIS,
@@ -19,6 +20,10 @@ import {
   DEPOSIT_CODE_HASH,
   type NetworkConfig,
   configIssues,
+  MAX_BATCH,
+  MAX_TRANSACTION_GAS,
+  validBatchV2Deployment,
+  type BatchV2Deployment,
 } from "./config";
 import type { Deposit } from "./deposits";
 import {
@@ -30,6 +35,7 @@ import {
   type DepositPurpose,
 } from "./depositAmounts";
 export const batchABI = new Interface(batch.abi);
+export const batchV2ABI = new Interface(batchV2.abi);
 export const depositABI = new Interface(deposit.abi);
 export interface Wallet {
   request(args: { method: string; params?: unknown[] | object }): Promise<any>;
@@ -44,15 +50,19 @@ export function depositTransaction(
   c: NetworkConfig,
   rows: Deposit[],
   purpose: DepositPurpose = "new",
+  recordedV2?: BatchV2Deployment,
 ) {
+  const v2 = purpose === "new" ? c.batchV2 : recordedV2;
   if (
     !rows.length ||
+    rows.length > MAX_BATCH ||
+    new Set(rows.map((d) => d.pubkey.toLowerCase())).size !== rows.length ||
     rows.some(
       (d) =>
         !validDepositAmount(
           d.amount,
           d.withdrawal_credentials.startsWith("0x02"),
-          purpose,
+          v2 ? "new" : purpose,
         ),
     )
   )
@@ -61,6 +71,12 @@ export function depositTransaction(
       "예치 금액이 잘못되었습니다.",
     );
   const value = totalGwei(rows) * BigInt(GWEI_PER_POP);
+  if (v2)
+    return {
+      to: v2.address,
+      value,
+      data: batchV2ABI.encodeFunctionData("batchDeposit", [rows]),
+    };
   if (rows.every((d) => d.amount === ACTIVATION_GWEI))
     return { to: c.batchAddress, value, data: calldata(rows) };
   if (rows.length !== 1)
@@ -80,12 +96,44 @@ export function depositTransaction(
     ]),
   };
 }
-export function batchRuntime(target: string) {
-  const bytes = getBytes(batch.deployedBytecode);
-  for (const refs of Object.values(batch.immutableReferences))
+export function batchRuntime(target: string, version: 1 | 2 = 1) {
+  const artifact = version === 2 ? batchV2 : batch;
+  const bytes = getBytes(artifact.deployedBytecode);
+  for (const refs of Object.values(artifact.immutableReferences))
     for (const ref of refs)
       bytes.set(getBytes(zeroPadValue(target, 32)), ref.start);
   return hexlify(bytes);
+}
+export async function checkBatchV2(
+  p: JsonRpcApiProvider,
+  c: NetworkConfig,
+  v2: BatchV2Deployment,
+) {
+  if (!validBatchV2Deployment(v2))
+    throw new LocalizedError(
+      "Invalid BatchDepositV2 deployment record.",
+      "BatchDepositV2 배포 기록이 잘못되었습니다.",
+    );
+  const [code, receipt, block, head] = await Promise.all([
+    p.getCode(v2.address),
+    p.getTransactionReceipt(v2.deploymentTxHash),
+    p.getBlock(v2.deploymentBlock),
+    p.getBlockNumber(),
+  ]);
+  if (
+    code.toLowerCase() !== batchRuntime(c.depositAddress, 2).toLowerCase() ||
+    !receipt ||
+    receipt.status !== 1 ||
+    receipt.contractAddress?.toLowerCase() !== v2.address.toLowerCase() ||
+    receipt.blockNumber !== v2.deploymentBlock ||
+    receipt.blockHash.toLowerCase() !== v2.deploymentBlockHash.toLowerCase() ||
+    block?.hash?.toLowerCase() !== v2.deploymentBlockHash.toLowerCase() ||
+    head - v2.deploymentBlock + 1 < c.confirmations
+  )
+    throw new LocalizedError(
+      "BatchDepositV2 code, target or confirmed deployment does not match.",
+      "BatchDepositV2 코드·예치 대상 또는 확정된 배포 기록이 일치하지 않습니다.",
+    );
 }
 export async function checkNetwork(p: JsonRpcApiProvider, c: NetworkConfig) {
   const issues = configIssues(c, "ko");
@@ -184,6 +232,7 @@ export async function depositedKeys(
 }
 export interface Quote {
   transaction: ReturnType<typeof depositTransaction>;
+  batchV2?: BatchV2Deployment;
   gas: bigint;
   gasPrice: bigint;
   fee: bigint;
@@ -203,6 +252,7 @@ export async function prepare(
       "예치할 검증자를 선택하세요.",
     );
   await checkNetwork(p, c);
+  if (c.batchV2) await checkBatchV2(p, c, c.batchV2);
   if (
     c.deploymentMode === "popstar" ||
     rows.some((d) => d.withdrawal_credentials.startsWith("0x02"))
@@ -226,7 +276,10 @@ export async function prepare(
       "A selected public key already has a deposit. Sending more POP cannot recover an earlier deposit. Remove that key to continue.",
       "이미 예치된 공개키가 있습니다. 추가 송금으로 이전 예치금을 복구할 수 없습니다. 해당 키를 선택에서 제외하세요.",
     );
-  const transaction = depositTransaction(c, depositGroups(rows)[0]);
+  const transaction = depositTransaction(
+    c,
+    depositGroups(rows, !!c.batchV2)[0],
+  );
   const [gas, price, balance, block] = await Promise.all([
     p.estimateGas({
       from: account,
@@ -238,10 +291,14 @@ export async function prepare(
   ]);
   const limit = (gas * 120n + 99n) / 100n,
     gasPrice = BigInt(price);
-  if (!block || limit > (block.gasLimit * 9n) / 10n)
+  if (
+    !block ||
+    limit > (block.gasLimit * 9n) / 10n ||
+    limit > MAX_TRANSACTION_GAS
+  )
     throw new LocalizedError(
-      "This batch exceeds the block gas limit. Select fewer validators.",
-      "블록 가스 한도를 초과합니다. 선택한 검증자 수를 줄이세요.",
+      "This batch exceeds the transaction or block gas limit. Select fewer validators.",
+      "거래 또는 블록 가스 한도를 초과합니다. 선택한 검증자 수를 줄이세요.",
     );
   if (balance < totalGwei(rows) * BigInt(GWEI_PER_POP) + limit * gasPrice)
     throw new LocalizedError(
@@ -250,6 +307,7 @@ export async function prepare(
     );
   return {
     transaction,
+    batchV2: c.batchV2,
     gas: limit,
     gasPrice,
     fee: limit * gasPrice,
@@ -260,6 +318,8 @@ export async function prepare(
 export interface Intent {
   account: string;
   rows: Deposit[];
+  // Absent in old records: reconstruct the original V1/direct transaction.
+  batchV2?: BatchV2Deployment;
   remainingKeys?: string[];
   created: string;
   hash?: string;
@@ -285,6 +345,8 @@ export function loadIntent(c: NetworkConfig, a: string): Intent | null {
       !Array.isArray(parsed.rows) ||
       !parsed.rows.length ||
       parsed.rows.length > 100 ||
+      (parsed.batchV2 !== undefined &&
+        !validBatchV2Deployment(parsed.batchV2)) ||
       (parsed.remainingKeys !== undefined &&
         (!Array.isArray(parsed.remainingKeys) ||
           parsed.remainingKeys.length + parsed.rows.length > 100 ||
@@ -376,13 +438,14 @@ export async function verifyIntent(
       "확인할 거래 해시가 필요합니다.",
     );
   await checkNetwork(p, c);
+  if (i.batchV2) await checkBatchV2(p, c, i.batchV2);
   const [tx, r] = await Promise.all([
     p.getTransaction(i.hash),
     p.getTransactionReceipt(i.hash),
   ]);
   if (!tx)
     return { state: "pending" as const, confirmations: 0, matched: false };
-  const expected = depositTransaction(c, i.rows, "recorded");
+  const expected = depositTransaction(c, i.rows, "recorded", i.batchV2);
   if (
     tx.chainId !== 1213n ||
     tx.from.toLowerCase() !== i.account.toLowerCase() ||

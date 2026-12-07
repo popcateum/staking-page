@@ -132,7 +132,7 @@ export default function App() {
     choices.find((c) => c.id === choice) ?? restoreChoice ?? choices[0];
   const wallet = selectedWallet?.provider;
   const picked = rows.filter((r) => selected.has(r.pubkey));
-  const groups = depositGroups(picked);
+  const groups = depositGroups(picked, !!config?.batchV2);
   const currentRows = groups[0] || [];
   const showAmount = (gwei: bigint | number) =>
     formatDepositAmount(gwei, languageTag);
@@ -571,6 +571,7 @@ export default function App() {
             const next: Intent = {
               account: a,
               rows: currentRows,
+              batchV2: fresh.batchV2,
               remainingKeys: groups
                 .slice(1)
                 .flat()
@@ -1038,10 +1039,17 @@ export default function App() {
                           ? short(config.depositAddress, 9)
                           : t.addressPending}
                       </code>
-                      <span>{t.batchContract}</span>
-                      <code title={config?.batchAddress}>
+                      <span>
+                        {config?.batchV2 ? "BatchDepositV2" : t.batchContract}
+                      </span>
+                      <code
+                        title={config?.batchV2?.address ?? config?.batchAddress}
+                      >
                         {config?.batchAddress
-                          ? short(config.batchAddress, 9)
+                          ? short(
+                              config.batchV2?.address ?? config.batchAddress,
+                              9,
+                            )
                           : t.addressPending}
                       </code>
                       <span>{t.forkVersion}</span>
@@ -1052,7 +1060,11 @@ export default function App() {
                 <div className="info-grid">
                   <section>
                     <h3>{t.beaconRecords}</h3>
-                    <p>{t.batchExplanation}</p>
+                    <p>
+                      {config?.batchV2
+                        ? t.batchV2Explanation
+                        : t.batchExplanation}
+                    </p>
                     {config?.deploymentMode === "popstar" && (
                       <p>{t.depositRequests}</p>
                     )}
@@ -1205,7 +1217,7 @@ export default function App() {
                   disabled={busy || !ack}
                   onClick={send}
                 >
-                  {currentRows[0]?.amount === ACTIVATION_GWEI
+                  {quote.batchV2 || currentRows[0]?.amount === ACTIVATION_GWEI
                     ? t.sendDeposit
                     : t.sendDirect}
                 </button>

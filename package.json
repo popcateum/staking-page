@@ -8,16 +8,18 @@
   },
   "scripts": {
     "dev": "vite --host 127.0.0.1",
+    "deploy:local": "vite --host 127.0.0.1 --port 5181 --strictPort",
     "build": "tsc --noEmit && vite build",
     "predeploy": "npm run build",
     "deploy": "gh-pages -d dist -b gh-pages --nojekyll",
     "preview": "vite preview --host 127.0.0.1",
     "test": "vitest run",
     "test:e2e": "playwright test",
+    "test:contracts": "vitest run --config vitest.contracts.config.ts",
     "contracts:build": "node scripts/compile-contract.mjs",
     "config": "node scripts/configure.mjs",
-    "format": "prettier --write src tests scripts *.ts *.json index.html README.md",
-    "format:check": "prettier --check src tests scripts *.ts *.json index.html README.md",
+    "format": "prettier --write src tests scripts *.ts *.json *.html README.md",
+    "format:check": "prettier --check src tests scripts *.ts *.json *.html README.md",
     "contracts:check": "node scripts/compile-contract.mjs --check"
   },
   "dependencies": {

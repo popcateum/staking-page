@@ -30,7 +30,8 @@ export const formatDepositAmount = (gwei: bigint | number, locale: string) =>
   });
 
 // The deployed batch contract forwards exactly 32 POP to each public key.
-export function depositGroups(rows: Deposit[]): Deposit[][] {
+export function depositGroups(rows: Deposit[], useV2 = false): Deposit[][] {
+  if (useV2) return rows.length ? [rows] : [];
   const batch = rows.filter((row) => row.amount === ACTIVATION_GWEI);
   const singles = rows
     .filter((row) => row.amount !== ACTIVATION_GWEI)

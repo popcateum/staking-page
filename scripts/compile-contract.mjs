@@ -75,3 +75,45 @@ console.log(
   "London target; artifact bytes",
   artifact.bytecode.length / 2 - 1,
 );
+
+// V2 is a separately deployed wrapper; never replace the Popstar V1 runtime.
+const v2Content = fs.readFileSync(
+  path.resolve(root, "../deposit-contracts/foundry/BatchDepositV2.sol"),
+  "utf8",
+);
+const v2Result = JSON.parse(
+  solc.compile(
+    JSON.stringify({
+      language: "Solidity",
+      sources: { "BatchDepositV2.sol": { content: v2Content } },
+      settings,
+    }),
+  ),
+);
+for (const e of v2Result.errors ?? []) {
+  if (e.severity === "error") throw new Error(e.formattedMessage);
+  console.warn(e.formattedMessage);
+}
+const v2Contract = v2Result.contracts["BatchDepositV2.sol"].BatchDepositV2;
+const v2Artifact = {
+  contractName: "BatchDepositV2",
+  compiler: solc.version(),
+  evmVersion: "london",
+  optimizerRuns: 200,
+  sourceSHA256: createHash("sha256").update(v2Content).digest("hex"),
+  abi: v2Contract.abi,
+  bytecode: "0x" + v2Contract.evm.bytecode.object,
+  deployedBytecode: "0x" + v2Contract.evm.deployedBytecode.object,
+  immutableReferences: v2Contract.evm.deployedBytecode.immutableReferences,
+};
+const v2Json = JSON.stringify(v2Artifact, null, 2) + "\n";
+output(path.join(root, "src/generated/batch-v2.json"), v2Json);
+output(
+  path.resolve(root, "../deposit-contracts/artifacts/BatchDepositV2.json"),
+  v2Json,
+);
+console.log(
+  "Built BatchDepositV2:",
+  v2Artifact.bytecode.length / 2 - 1,
+  "bytes",
+);

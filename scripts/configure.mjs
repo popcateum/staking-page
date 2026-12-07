@@ -17,6 +17,7 @@ for (let i = 0; i < args.length; i += 2) {
       "--network",
       "--deposit",
       "--batch",
+      "--batch-v2",
       "--rpc",
       "--beacon-api",
       "--beacon-genesis-root",
@@ -118,6 +119,52 @@ async function deploymentConfig() {
   };
 }
 const deployment = await deploymentConfig();
+if (options["--batch-v2"]) {
+  const [manifest, artifact] = await Promise.all(
+    [
+      options["--batch-v2"],
+      new URL("../src/generated/batch-v2.json", import.meta.url),
+    ].map(async (f) => JSON.parse(await readFile(f, "utf8"))),
+  );
+  const validAddress = (v) =>
+    typeof v === "string" && isAddress(v) && !/^0x0{40}$/i.test(v);
+  if (
+    manifest.schema !== "popcateum-deposit-deployment-v1" ||
+    manifest.phase !== "verified" ||
+    String(manifest.chain_id) !== "1213" ||
+    manifest.contract_kind !== "batch-v2" ||
+    manifest.genesis_hash !==
+      "0x07fd751edea3b3a2d790002e4712b14e2d0e43670f25952d4734ee31b526fa1b" ||
+    !Number.isSafeInteger(manifest.confirmations) ||
+    manifest.confirmations < 1 ||
+    !validAddress(manifest.batch_contract_address) ||
+    !validAddress(manifest.deposit_contract_address) ||
+    getAddress(manifest.deposit_contract_address) !==
+      getAddress(deployment.depositAddress) ||
+    !Number.isSafeInteger(manifest.deployment_block) ||
+    manifest.deployment_block < 0 ||
+    !/^0x[0-9a-f]{64}$/i.test(manifest.deployment_block_hash) ||
+    !/^0x[0-9a-f]{64}$/i.test(manifest.transaction_hash)
+  )
+    throw new Error(
+      "Use a verified BatchDepositV2 deployment manifest for this deposit contract",
+    );
+  const code = getBytes(artifact.deployedBytecode);
+  for (const refs of Object.values(artifact.immutableReferences))
+    for (const ref of refs)
+      code.set(
+        getBytes(zeroPadValue(deployment.depositAddress, 32)),
+        ref.start,
+      );
+  if (keccak256(code) !== manifest.runtime_code_keccak256)
+    throw new Error("BatchDepositV2 runtime mismatch");
+  deployment.batchV2 = {
+    address: getAddress(manifest.batch_contract_address),
+    deploymentBlock: manifest.deployment_block,
+    deploymentBlockHash: manifest.deployment_block_hash,
+    deploymentTxHash: manifest.transaction_hash,
+  };
+}
 const rpc = options["--rpc"] ? new URL(options["--rpc"]) : undefined;
 if (
   rpc &&
